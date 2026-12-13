@@ -3,6 +3,12 @@
 Historique des versions de l'application. Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/),
 numérotation [SemVer](https://semver.org/lang/fr/) : **MAJEURE**.**FONCTIONNALITÉ**.**CORRECTIF**.
 
+## [3.1.0] — 2026-12-13
+
+### Ajouté
+
+- **Sélecteur de capteurs HWiNFO dans l'éditeur web** — fini les motifs « hw » écrits à la main : chaque touche de l'éditeur a un bouton 🔍 qui ouvre la liste des mesures réellement disponibles sur la machine (lues en direct dans la mémoire partagée HWiNFO, nouveau point d'API `GET /api/sensors`), avec champ de recherche (ex. « CPU », « température », « C: »). Un clic remplit le motif `hw` de la touche et son libellé si vide. Le motif écrit est garanti unique : `[label]` quand le libellé n'existe qu'une fois, `[sensor, label]` pour départager les homonymes (ex. deux « Drive Temperature » sur deux disques différents) — vérifié : `hw_match` retrouve exactement la mesure choisie. Si HWiNFO est fermé, la modale l'explique au lieu d'échouer en silence. Le champ reste éditable à la main pour les habitués, et un bouton ✕ retire le capteur.
+
 ## [3.0.8] — 2026-12-13
 
 ### Corrigé
@@ -830,6 +836,7 @@ Passage en version **3.0.0** (majeure) : l'arrivée de l'éditeur de config web 
 [2.19.10]: https://github.com/dalbertini/akp05e-interface/commits/main/
 [2.19.11]: https://github.com/dalbertini/akp05e-interface/commits/main/
 [2.19.12]: https://github.com/dalbertini/akp05e-interface/commits/main/
+[3.1.0]: https://github.com/dalbertini/akp05e-interface/commits/main/
 [3.0.8]: https://github.com/dalbertini/akp05e-interface/commits/main/
 [3.0.7]: https://github.com/dalbertini/akp05e-interface/commits/main/
 [3.0.6]: https://github.com/dalbertini/akp05e-interface/commits/main/

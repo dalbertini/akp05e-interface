@@ -422,7 +422,7 @@ STRIP_WIRE_KEY = 1
 STRIP_MAX_JPEG = 9000
 STRIP_JPEG_QUALITIES = (80, 65, 50, 35, 25, 20)
 DEFAULT_BRIGHTNESS = 30
-APP_VERSION = "3.0.8"
+APP_VERSION = "3.1.0"
 
 # cache de la dernière image du bandeau SANS le VU-mètre : le fil poll_vu
 # la recopie puis dessine la zone 3 par-dessus, sans tout recalculer
@@ -3390,6 +3390,17 @@ input, select { width:100%; background:#101317; color:var(--txt);
 .btn .num { color:var(--acc); font-weight:700; margin-bottom:4px; }
 .row { display:flex; gap:8px; } .row > * { flex:1; }
 .params .row { margin-top:4px; }
+#hwmodal { display:none; position:fixed; inset:0; background:rgba(0,0,0,.55);
+           z-index:20; }
+.hwbox { background:var(--card); border:1px solid var(--line);
+         border-radius:10px; max-width:640px; margin:8vh auto; padding:14px; }
+.hwbox h2 { display:flex; align-items:center; gap:8px; }
+.hwbox h2 span { flex:1; }
+.hwlist { max-height:55vh; overflow:auto; margin-top:10px; }
+.hwitem { display:block; width:100%; text-align:left; background:transparent;
+          color:var(--txt); border:0; border-bottom:1px solid var(--line);
+          padding:7px 4px; font-weight:400; }
+.hwitem:hover { background:#101317; }
 #toast { position:fixed; left:50%; transform:translateX(-50%); bottom:18px;
          max-width:90%; background:var(--card); border:1px solid var(--ok);
          color:var(--txt); border-radius:8px; padding:10px 16px;
@@ -3401,6 +3412,10 @@ input, select { width:100%; background:#101317; color:var(--txt);
 <header><h1>AKP05E &mdash; Éditeur de config <span class="muted" id="ver"></span></h1>
 <button class="ghost" onclick="location.reload()">Recharger</button>
 <button onclick="save()">💾 Enregistrer &amp; appliquer</button></header>
+<div id="hwmodal"><div class="hwbox"><h2>Choisir un capteur HWiNFO <span></span>
+<button class="ghost" data-act="hwclose">&times;</button></h2>
+<input id="hwsearch" placeholder="Rechercher (ex : CPU, température, C:)…">
+<div id="hwlist" class="hwlist"></div></div></div>
 <main>
 <section><h2>Réglages globaux</h2>
   <div class="grid" id="globals"></div>
@@ -3565,6 +3580,16 @@ function btnCard(pg, key, entry, isEnc) {
       esc(entry[fld] || "") + '"' +
       inAttr({act: "touch", pg: pg, btn: key, fld: fld}) + "></div>";
   });
+  // v3.1.0 : capteur HWiNFO de la touche (clé "hw", motif) + sélecteur
+  var hwv = entry.hw;
+  h += '<div><label>capteur HWiNFO (motif hw)</label><div class="row">' +
+    '<input value="' + esc(hwv ? JSON.stringify(hwv) : "") + '"' +
+    inAttr({act: "touch", pg: pg, btn: key, fld: "hw", kind: "json"}) + ">" +
+    '<button class="ghost" style="flex:0;width:40px" title="Choisir un capteur"' +
+    inAttr({act: "hwpick", pg: pg, btn: key}) + ">&#128269;</button>" +
+    (hwv ? '<button class="danger pdel" title="Retirer le capteur"' +
+      inAttr({act: "hwdel", pg: pg, btn: key}) + ">&times;</button>" : "") +
+    "</div></div>";
   var cur = act.type || "";
   h += '<label>Type d&#39;action</label><select' +
     inAttr({act: "ttype", pg: pg, btn: key}) + '><option value="">(aucune)</option>';
@@ -3719,6 +3744,21 @@ document.addEventListener("click", function (e) {
     if (pk in a) { toast("Ce paramètre existe déjà", true); return; }
     a[pk] = "";
     renderPanel();
+  } else if (act === "hwpick") {
+    openHwPick(t.getAttribute("data-pg"), t.getAttribute("data-btn"));
+  } else if (act === "hwdel") {
+    delete touchGet(t.getAttribute("data-pg"),
+                    t.getAttribute("data-btn")).hw;
+    renderPanel();
+  } else if (act === "hwclose") {
+    document.getElementById("hwmodal").style.display = "none";
+  } else if (act === "hwsel") {
+    var r = HW.data[Number(t.getAttribute("data-i"))];
+    var en = touchGet(HW.pg, HW.btn);
+    en.hw = r.motif;
+    if (!en.label) en.label = String(r.label).slice(0, 10);
+    document.getElementById("hwmodal").style.display = "none";
+    renderPanel();
   }
 });
 document.addEventListener("change", function (e) {
@@ -3739,8 +3779,12 @@ document.addEventListener("change", function (e) {
     }
     if (!setV(path, v)) toast("Clé absente de la config : non enregistrée", true);
   } else if (act === "touch") {
-    touchGet(t.getAttribute("data-pg"),
-             t.getAttribute("data-btn"))[t.getAttribute("data-fld")] = t.value;
+    var fld = t.getAttribute("data-fld");
+    var en = touchGet(t.getAttribute("data-pg"), t.getAttribute("data-btn"));
+    if (t.getAttribute("data-kind") === "json") {
+      if (t.value.trim() === "") delete en[fld];
+      else { var jv = parseVal(t); if (jv !== undefined) en[fld] = jv; }
+    } else en[fld] = t.value;
   } else if (act === "setpg") {
     var po = pageObj(t.getAttribute("data-pg"));
     po[t.getAttribute("data-fld")] = t.value;
@@ -3764,6 +3808,44 @@ document.addEventListener("change", function (e) {
   } else if (act === "apv") {
     STATE.auto_pages[t.getAttribute("data-pkey")] = t.value;
   }
+});
+
+// ---------------- sélecteur de capteurs HWiNFO (v3.1.0) ----------------
+var HW = { pg: null, btn: null, data: [] };
+function hwRow(r) {
+  return "[" + esc(r.sensor) + "] " + esc(r.label) + " \u2014 " + r.value +
+         (r.unit ? " " + esc(r.unit) : "");
+}
+function renderHwList() {
+  var q = (document.getElementById("hwsearch").value || "").toLowerCase();
+  var h = "";
+  HW.data.forEach(function (r, i) {
+    var hay = (r.sensor + " " + r.label).toLowerCase();
+    if (hay.indexOf(q) >= 0)
+      h += '<button class="hwitem" data-act="hwsel" data-i="' + i + '">' +
+           esc(hwRow(r)) + "</button>";
+  });
+  document.getElementById("hwlist").innerHTML = h || "Aucune mesure.";
+}
+function openHwPick(pg, btn) {
+  HW.pg = pg; HW.btn = btn;
+  document.getElementById("hwmodal").style.display = "block";
+  document.getElementById("hwsearch").value = "";
+  document.getElementById("hwlist").innerHTML = "chargement\u2026";
+  api("/api/sensors").then(function (j) {
+    if (!j || !j.ok) {
+      document.getElementById("hwlist").innerHTML =
+        esc((j && j.error) || "réponse invalide");
+      return;
+    }
+    HW.data = j.sensors || [];
+    renderHwList();
+  }).catch(function (e) {
+    document.getElementById("hwlist").innerHTML = "Erreur : " + esc(e);
+  });
+}
+document.addEventListener("input", function (e) {
+  if (e.target && e.target.id === "hwsearch") renderHwList();
 });
 
 // ---------------- init ----------------
@@ -3827,6 +3909,46 @@ def _editor_start(config, pages, repaint):
                         cfg["pages"] = vp
                         self._send(200, {"ok": True, "config": cfg,
                                          "meta": _editor_meta()})
+                        return
+                    if path == "/api/sensors":
+                        # v3.1.0 : liste des mesures HWiNFO pour le
+                        # sélecteur de capteurs de l'éditeur web (fini les
+                        # motifs « hw » écrits à la main). Le motif renvoyé
+                        # est unique : [label] suffit, sinon [sensor, label]
+                        # départage les libellés homonymes (ex. deux
+                        # « CPU » dans des capteurs différents).
+                        try:
+                            readings = hwinfo_readings()
+                        except Exception as e:
+                            self._send(200, {"ok": False,
+                                             "error": f"lecture impossible : {e}"})
+                            return
+                        if readings is None:
+                            self._send(200, {"ok": False,
+                                             "error": "Mémoire partagée HWiNFO "
+                                             "introuvable — lance HWiNFO64 "
+                                             "(fenêtre Sensors ouverte, "
+                                             "« Shared Memory Support » activé) "
+                                             "puis recharge la fenêtre."})
+                            return
+                        if not readings:
+                            self._send(200, {"ok": False,
+                                             "error": "Aucune mesure publiée "
+                                             "par HWiNFO."})
+                            return
+                        counts = {}
+                        for r in readings:
+                            counts[r["label"]] = counts.get(r["label"], 0) + 1
+                        out = []
+                        for r in readings:
+                            motif = ([r["label"]] if counts[r["label"]] == 1
+                                     else [r["sensor"], r["label"]])
+                            out.append({"sensor": r["sensor"],
+                                        "label": r["label"],
+                                        "unit": r["unit"],
+                                        "value": round(r["value"], 1),
+                                        "type": r["type"], "motif": motif})
+                        self._send(200, {"ok": True, "sensors": out})
                         return
                     self._send(404, {"ok": False, "error": "inconnu"})
                 except Exception as e:
