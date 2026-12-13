@@ -3,6 +3,15 @@
 Historique des versions de l'application. Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/),
 numérotation [SemVer](https://semver.org/lang/fr/) : **MAJEURE**.**FONCTIONNALITÉ**.**CORRECTIF**.
 
+## [3.0.8] — 2026-12-13
+
+### Corrigé
+
+- **Reconnexion USB automatique du deck, sans limite de durée** — le mécanisme existant (v2.15.0) ne tentait qu'UNE reconnexion : débranché plus de ~10 s, le keepalive mourait (« relance l'application ») ; il réessaie maintenant à chaque cycle de 10 s indéfiniment, et détecte l'état « connexion morte silencieuse » (envois no-op après un échec) que le harnais a révélé. Message : « reconnexion automatique en cours (rebranche le câble, l'application se rebranchera seule) ».
+- **Surveilleur du fichier de config** — une édition EXTERNE de akp05e_config.json (bloc-notes, script, git…) s'applique à chaud toutes les 2 s via le même chemin que l'éditeur web (touches/pages immédiates, clés « à relance » listées dans le log) ; le JSON invalide est ignoré avec un message sans casser l'app ; la sauvegarde de l'éditeur web ne déclenche pas de fausse détection (empreinte sha256 + mtime).
+- **Mode --list-sensors réparé dans l'EXE zéro console** — la liste des mesures HWiNFO est écrite dans akp05e_sensors.txt à côté de l'app (l'EXE n'a pas de sortie exploitable, et une redirection PowerShell fermait le tuyau -> BrokenPipeError qui tuait le mode, fenêtre « Unhandled exception ») ; chaque impression tolère le tuyau rompu.
+- **Touche « ? » quand un capteur est introuvable** — sur la page hardware, un motif sans correspondance dans les mesures HWiNFO affiche un « ? » orange avec « introuvable » au lieu d'un tiret gris muet (distinct de HWiNFO simplement absent).
+
 ## [3.0.7] — 2026-11-21
 
 ### Corrigé
@@ -821,6 +830,7 @@ Passage en version **3.0.0** (majeure) : l'arrivée de l'éditeur de config web 
 [2.19.10]: https://github.com/dalbertini/akp05e-interface/commits/main/
 [2.19.11]: https://github.com/dalbertini/akp05e-interface/commits/main/
 [2.19.12]: https://github.com/dalbertini/akp05e-interface/commits/main/
+[3.0.8]: https://github.com/dalbertini/akp05e-interface/commits/main/
 [3.0.7]: https://github.com/dalbertini/akp05e-interface/commits/main/
 [3.0.6]: https://github.com/dalbertini/akp05e-interface/commits/main/
 [3.0.5]: https://github.com/dalbertini/akp05e-interface/commits/main/

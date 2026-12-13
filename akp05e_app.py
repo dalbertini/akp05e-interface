@@ -352,25 +352,55 @@ def hw_match(readings, needle):
     return cands[0]
 
 def run_list_sensors():
-    """Mode --list-sensors : affiche toutes les mesures HWiNFO disponibles."""
-    print("Lecture de la mémoire partagée HWiNFO64…")
+    """Mode --list-sensors : affiche toutes les mesures HWiNFO disponibles.
+    v3.0.8 : la liste est AUSSI écrite dans akp05e_sensors.txt à côté de
+    l'app (l'EXE « zéro console » n'a pas de sortie exploitable, et une
+    redirection PowerShell `> fichier` peut fermer le tuyau en pleine
+    écriture -> BrokenPipeError qui tuait le mode entier) ; chaque print
+    est tolérant au tuyau rompu : le fichier reste complet."""
+    def _emit(lines):
+        # 1) fichier : toujours complet, à côté de l'app
+        try:
+            out_path = os.path.join(_APP_BASE, "akp05e_sensors.txt")
+            with open(out_path, "w", encoding="utf-8", errors="replace") as f:
+                f.write("\r\n".join(lines) + "\r\n")
+        except Exception as e:
+            out_path = f"écriture impossible : {e}"
+        # 2) console : chaque print tolérant au tuyau rompu
+        for ln in lines:
+            try:
+                print(ln)
+            except (BrokenPipeError, OSError):
+                pass  # tuyau fermé (redirection PowerShell) : fichier déjà écrit
+        return out_path
+
+    _emit(["Lecture de la mémoire partagée HWiNFO64…"])
     readings = hwinfo_readings()
     if readings is None:
-        print("Mémoire partagée introuvable. Vérifie :")
-        print("  - HWiNFO64 est lancé et les capteurs sont actifs (fenêtre Sensors)")
-        print('  - Settings → "Shared Memory Support" est activé')
-        print("  - l\'application est lancée avec les mêmes droits qu\'HWiNFO")
-        return
-    if not readings:
-        print("Aucune mesure publiée par HWiNFO.")
-        return
-    print(f"{len(readings)} mesures disponibles :\n")
-    for r in readings:
-        t = HWINFO_TYPES.get(r["type"], "?")
-        print(f"  [{r['sensor']}] {r['label']} — {r['value']:.1f} {r['unit']} ({t})")
-    print('\nExemple de bouton pour la page "hardware" de akp05e_config.json :')
-    ex = readings[0]["label"]
-    print(f'  "1": {{"hw": "{ex}", "label": "{ex[:8]}"}}')
+        p = _emit(["Mémoire partagée introuvable. Vérifie :",
+                   "  - HWiNFO64 est lancé et les capteurs sont actifs "
+                   "(fenêtre Sensors)",
+                   '  - Settings → "Shared Memory Support" est activé',
+                   "  - l'application est lancée avec les mêmes droits "
+                   "qu'HWiNFO"])
+    elif not readings:
+        p = _emit(["Aucune mesure publiée par HWiNFO."])
+    else:
+        lines = [f"{len(readings)} mesures disponibles :", ""]
+        for r in readings:
+            t = HWINFO_TYPES.get(r["type"], "?")
+            lines.append(f"  [{r['sensor']}] {r['label']} — "
+                         f"{r['value']:.1f} {r['unit']} ({t})")
+        ex = readings[0]["label"]
+        lines.append("")
+        lines.append('Exemple de bouton pour la page "hardware" '
+                     "de akp05e_config.json :")
+        lines.append(f'  "1": {{"hw": "{ex}", "label": "{ex[:8]}"}}')
+        p = _emit(lines)
+    try:
+        print(f"[list-sensors] liste complète dans : {p}")
+    except (BrokenPipeError, OSError):
+        pass
 
 # ---------------------------------------------------------------------------
 # Constantes matérielles (confirmées sur matériel réel)
@@ -392,7 +422,7 @@ STRIP_WIRE_KEY = 1
 STRIP_MAX_JPEG = 9000
 STRIP_JPEG_QUALITIES = (80, 65, 50, 35, 25, 20)
 DEFAULT_BRIGHTNESS = 30
-APP_VERSION = "3.0.7"
+APP_VERSION = "3.0.8"
 
 # cache de la dernière image du bandeau SANS le VU-mètre : le fil poll_vu
 # la recopie puis dessine la zone 3 par-dessus, sans tout recalculer
@@ -823,10 +853,13 @@ def show_strip(device, brightness, volume=None, muted=None, extras=("K2", "K3"),
         _strip_base = img.copy()
     device.set_strip(img)
 
-def paint_hw_button(device, button, label, reading, thresholds=(70, 85)):
+def paint_hw_button(device, button, label, reading, thresholds=(70, 85),
+                    missing=False):
     """Dessine une touche de capteur : libellé en haut, grande valeur au
     centre, unité en bas ; la couleur suit les seuils pour les températures
-    (vert < warn < orange < crit < rouge)."""
+    (vert < warn < orange < crit < rouge). v3.0.8 : missing=True quand le
+    MOTIF ne correspond à aucune mesure (« ? » orange + « introuvable »)
+    — distinct de HWiNFO simplement absent (tiret gris)."""
     img = Image.new("RGB", BUTTON_IMAGE_SIZE, (16, 16, 16))
     d = ImageDraw.Draw(img)
     try:
@@ -838,7 +871,16 @@ def paint_hw_button(device, button, label, reading, thresholds=(70, 85)):
     d.text((56, 22), (label or "?")[:10], font=f_small, fill=(150, 150, 150),
            anchor="mm")
     if reading is None:
-        d.text((56, 66), "—", font=f_big, fill=(120, 120, 120), anchor="mm")
+        if missing:
+            # v3.0.8 : le motif n'existe pas dans les mesures HWiNFO —
+            # rendu immédiatement visible sur la touche (pas de tiret muet)
+            d.text((56, 66), "?", font=f_big, fill=(255, 152, 0),
+                   anchor="mm")
+            d.text((56, 98), "introuvable", font=f_unit,
+                   fill=(255, 152, 0), anchor="mm")
+        else:
+            d.text((56, 66), "—", font=f_big, fill=(120, 120, 120),
+                   anchor="mm")
     else:
         v = reading["value"]
         col = (129, 212, 250)
@@ -1057,14 +1099,34 @@ class Akp05Device:
     def _keepalive_loop(self):
         while not self._keepalive_stop.wait(10.0):
             try:
+                # v3.0.8 : après un échec de reconnexion, close() a mis
+                # dev=None et _send() ne lève PAS (no-op silencieux) —
+                # sans ce contrôle, la boucree croirait que tout va bien
+                # à jamais et plus AUCUNE reconnexion ne serait tentée.
+                if getattr(self, "dev", None) is None:
+                    raise IOError("deck fermé (connexion perdue)")
                 with self.lock:
                     self._send(crt_command("DIS"))
                     self._send(crt_command("LIG", [0, 0, self.brightness]))
                     self._send(crt_command("CONNECT"))
             except Exception:
                 # v2.15.0 : deck injoignable (PC réveillé, USB
-                # réénuméré...) — on tente de rouvrir la connexion
+                # réénuméré...) — on tente de rouvrir la connexion.
+                # v3.0.8 : on NE RENONCE PLUS après un seul essai — le
+                # deck débranché puis rebranché se reconnectait seulement
+                # si le câble était revenu dans les ~10 s ; sinon le
+                # keepalive mourait (« relance l'application »). On
+                # réessaie maintenant à CHAQUE cycle (10 s) indéfiniment.
+                _was_lost = getattr(self, "_lost", False)
+                if not _was_lost:
+                    self._lost = True
+                    if self.on_disconnect:
+                        try:
+                            self.on_disconnect()
+                        except Exception:
+                            pass
                 if self.reconnect():
+                    self._lost = False
                     print("[reconnexion] deck reconnecté")
                     if self.on_reconnect:
                         try:
@@ -1075,9 +1137,8 @@ class Akp05Device:
                     # tout neuf : cette boucle s'arrête pour ne pas doubler
                     # le trafic HID toutes les 10 s
                     return
-                if self.on_disconnect:
-                    self.on_disconnect()
-                return
+                # échec : nouvelle tentative au prochain cycle (10 s)
+                continue
 
     # -- affichage ---------------------------------------------------------
     def set_brightness(self, pct):
@@ -3228,6 +3289,67 @@ def _editor_apply(config, pages, new, repaint):
         print(f"[éditeur] repaint a échoué : {e}")
     return restart
 
+_CONFIG_KNOWN_SIG = {"sig": None}
+
+def _config_file_sig():
+    """Empreinte du fichier de config (mtime + sha256 du contenu) —
+    None si le fichier est momentanément illisible."""
+    import hashlib
+    try:
+        with open(CONFIG_PATH, "rb") as _f:
+            _data = _f.read()
+        _st = os.stat(CONFIG_PATH)
+        return (_st.st_mtime_ns, hashlib.sha256(_data).hexdigest())
+    except Exception:
+        return None
+
+def _config_mark_known():
+    """v3.0.8 : enregistre l'empreinte COURANTE du fichier comme « connue »
+    (appelé au démarrage, par l'éditeur web après SA sauvegarde, et par le
+    surveilleur après chaque application) : le surveilleur ne réagit qu'aux
+    changements EXTERNES du fichier."""
+    _CONFIG_KNOWN_SIG["sig"] = _config_file_sig()
+
+def _start_config_watcher(config, pages, repaint):
+    """v3.0.8 : surveille akp05e_config.json toutes les 2 s — une édition
+    EXTERNE du fichier (bloc-notes, Python, git…) est appliquée à CHAUD
+    via le même chemin que l'éditeur web (_editor_apply : touches et
+    pages immédiates, clés « à relance » listées dans le log). Le JSON
+    invalide est ignoré avec un message (l'ancien contenu continue de
+    s'appliquer)."""
+    def _loop():
+        while True:
+            time.sleep(2.0)
+            try:
+                sig = _config_file_sig()
+                if sig is None or sig == _CONFIG_KNOWN_SIG["sig"]:
+                    continue
+                # le fichier vient de changer : petit délai de stabilisation
+                # (écriture en cours d'un éditeur externe)
+                time.sleep(0.5)
+                sig = _config_file_sig()
+                if sig is None or sig == _CONFIG_KNOWN_SIG["sig"]:
+                    continue
+                with open(CONFIG_PATH, "r", encoding="utf-8") as _f:
+                    new = json.load(_f)
+                if not isinstance(new, dict):
+                    raise ValueError("la config doit être un objet JSON")
+                restart = _editor_apply(config, pages, new, repaint)
+                _config_mark_known()
+                print("[config] fichier modifié à l'extérieur — "
+                      "appliqué à chaud")
+                if restart:
+                    print(f"[config] clés à relance : {restart}")
+            except json.JSONDecodeError:
+                print("[config] fichier modifié mais JSON invalide — "
+                      "ignoré (corrige le fichier, on réessaiera)")
+            except ValueError as _e:
+                print(f"[config] fichier modifié invalide ({_e}) — ignoré")
+            except Exception as _e:
+                print(f"[config] erreur du surveilleur : {_e}")
+    threading.Thread(target=_loop, daemon=True,
+                     name="cfg-watcher").start()
+
 EDITOR_HTML = """<!doctype html>
 <html lang="fr"><head><meta charset="utf-8">
 <title>AKP05E — Éditeur de config</title>
@@ -3767,6 +3889,9 @@ def _editor_start(config, pages, repaint):
                         restart = _editor_apply(holder["config"],
                                                 holder["pages"], new,
                                                 holder["repaint"])
+                        _config_mark_known()  # v3.0.8 : pas de fausse
+                        #               « modification externe » pour le
+                        #               surveilleur de fichier
                         self._send(200, {"ok": True,
                                          "restart": restart,
                                          "backup": backup})
@@ -4777,7 +4902,12 @@ def main():
         uninstall_autostart()
         return
     if "--list-sensors" in sys.argv:
-        run_list_sensors()
+        try:
+            run_list_sensors()
+        except BrokenPipeError:
+            # v3.0.8 : tuyau de sortie fermé sous nos pieds (redirection
+            # PowerShell) — la liste est déjà dans akp05e_sensors.txt
+            pass
         return
     if "--calibrate-strip" in sys.argv:
         # v2.17.0 : calibration du bandeau tactile (grilles graduées)
@@ -5273,7 +5403,9 @@ def main():
                              daemon=True).start()
 
     device.on_event = handle
-    device.on_disconnect = lambda: print("Deck débranché — relance l'application.")
+    device.on_disconnect = lambda: print(
+        "Deck débranché — reconnexion automatique en cours "
+        "(rebranche le câble, l'application se rebranchera seule).")
 
     def _repaint_all():
         try:
@@ -5290,6 +5422,11 @@ def main():
     # v2.22.0 : éditeur de config web local (127.0.0.1 uniquement),
     # accessible depuis le systray ; hot-reload sur les touches/pages
     _editor_start(config, pages, _repaint_all)
+
+    # v3.0.8 : les éditions EXTERNES du fichier de config s'appliquent
+    # à chaud elles aussi (mêmes règles que l'éditeur web)
+    _config_mark_known()
+    _start_config_watcher(config, pages, _repaint_all)
 
     def _render_strip_now():
         """Redessine le bandeau : volume système + luminosité en direct,
@@ -7159,10 +7296,15 @@ def main():
                         if r is None and n not in warned_missing:
                             warned_missing.add(n)
                             print(f"[hardware] capteur introuvable : {entry['hw']!r} "
-                                  "(cf. --list-sensors)")
+                                  "(cf. --list-sensors ; la touche "
+                                  "affiche « ? »)")
+                        # v3.0.8 : missing=True -> « ? » orange + « introuvable »
+                        # sur la touche (HWiNFO présent mais motif sans
+                        # correspondance) ; HWiNFO absent -> tiret gris
                         paint_hw_button(device, int(n),
                                         entry.get("label") or entry["hw"], r,
-                                        thresholds)
+                                        thresholds,
+                                        missing=(r is None))
                 time.sleep(page.get("refresh", 2) or 2)
             except Exception as e:
                 print(f"[erreur hardware] {e}")
@@ -7264,8 +7406,10 @@ def main():
     tray.start()
 
     # déconnexion/reconnexion : l'icône reflète l'état
-    device.on_disconnect = lambda: (print("Deck débranché — relance "
-                                          "l'application."), _tray_state())
+    device.on_disconnect = lambda: (print(
+        "Deck débranché — reconnexion automatique en cours "
+        "(rebranche le câble, l'application se rebranchera seule)."),
+        _tray_state())
     device.on_reconnect = lambda: (_repaint_all(), _tray_state())
 
     try:
